@@ -13,6 +13,8 @@ namespace Debri.PlayerLoop
     internal static IEnumerable<PlayerLoopSystem> Systems => _systems;
 
     private static readonly List<PlayerLoopSystem> _systems = new();
+    private static readonly Dictionary<Type, ExternalSystemUpdater> _externalSystemUpdaters = new();
+    private static UnityPlayerLoopSystem _externalSystemsRoot;
     private static bool _isSubsystemListPrepared;
 
     /// <summary> Adds a subsystem to a parent system </summary>
@@ -44,11 +46,39 @@ namespace Debri.PlayerLoop
     {
       if (_isSubsystemListPrepared)
       {
-        Debug.LogError("Too late to add subsytems, use [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)].");
+        Debug.LogError("Too late to add subsystems, use [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)].");
         return;
       }
 
       _systems.Add(new PlayerLoopSystem<THandler, TParentSystem, TSubsystem>(handlerInvoker));
+    }
+
+    /// <summary> Adds an external top-level system that is updated manually via <paramref name="updateDelegate"/> </summary>
+    /// <param name="updateDelegate"> Delegate to trigger execution of this system and its subsystems </param>
+    /// <param name="handlerInvoker"> Callback that will be invoked for calling the handler </param>
+    /// <typeparam name="TSystem"> Type identifier of added external system </typeparam>
+    /// <typeparam name="THandler"> Interface type that contains system handler method </typeparam>
+    public static void AddExternalSystem<TSystem, THandler>(out UnityPlayerLoopSystem.UpdateFunction updateDelegate, Invoker<THandler> handlerInvoker)
+    {
+      if (_isSubsystemListPrepared)
+      {
+        Debug.LogError("Too late to add subsystems, use [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)].");
+        updateDelegate = static delegate { };
+        return;
+      }
+
+      if (_externalSystemUpdaters.ContainsKey(typeof(TSystem)))
+      {
+        Debug.LogError($"External system of type {typeof(TSystem).Name} has already been added.");
+        updateDelegate = static delegate { };
+        return;
+      }
+
+      var updater = new ExternalSystemUpdater();
+      _externalSystemUpdaters[typeof(TSystem)] = updater;
+      updateDelegate = updater.Update;
+
+      _systems.Add(new PlayerLoopSystem<THandler, ExternalSystems, TSystem>(handlerInvoker));
     }
 
     /// <summary> Register handlers implemented by owner in all compatible subsystems </summary>
@@ -93,12 +123,27 @@ namespace Debri.PlayerLoop
     private static void Initialize()
     {
       _isSubsystemListPrepared = true;
-      UnityPlayerLoopSystem playerLoop = UnityPlayerLoop.GetCurrentPlayerLoop();
+      var playerLoop = new UnityPlayerLoopSystem
       {
-        foreach (PlayerLoopSystem system in _systems)
-          system.AddTo(ref playerLoop);
-      }
-      UnityPlayerLoop.SetPlayerLoop(playerLoop);
+        subSystemList = new[]
+        {
+          new UnityPlayerLoopSystem { type = typeof(ExternalSystems) },
+          UnityPlayerLoop.GetCurrentPlayerLoop()
+        }
+      };
+
+      foreach (PlayerLoopSystem system in _systems)
+        system.AddTo(ref playerLoop);
+
+      _externalSystemsRoot = playerLoop.subSystemList[0];
+      UnityPlayerLoop.SetPlayerLoop(playerLoop.subSystemList[1]);
+
+      if (_externalSystemsRoot.subSystemList is { Length: > 0 })
+        for (int i = 0; i < _externalSystemsRoot.subSystemList.Length; i++)
+        {
+          Type systemType = _externalSystemsRoot.subSystemList[i].type;
+          _externalSystemUpdaters[systemType].Initialize(i);
+        }
     }
 
 #if UNITY_EDITOR
@@ -106,16 +151,22 @@ namespace Debri.PlayerLoop
     private static void FinalizeOnPlayModeExit()
     {
       _isSubsystemListPrepared = false;
-      UnityPlayerLoopSystem playerLoop = UnityPlayerLoop.GetCurrentPlayerLoop();
+      var playerLoop = new UnityPlayerLoopSystem
       {
-        foreach (PlayerLoopSystem system in _systems)
-        {
-          system.SafeDispose();
-          system.RemoveFrom(ref playerLoop);
-        }
-      }
-      UnityPlayerLoop.SetPlayerLoop(playerLoop);
+        subSystemList = new[] { _externalSystemsRoot, UnityPlayerLoop.GetCurrentPlayerLoop() }
+      };
 
+      foreach (PlayerLoopSystem system in _systems)
+      {
+        system.SafeDispose();
+        system.RemoveFrom(ref playerLoop);
+      }
+
+      UnityPlayerLoop.SetPlayerLoop(playerLoop.subSystemList[1]);
+      _externalSystemsRoot = default;
+      foreach (ExternalSystemUpdater updater in _externalSystemUpdaters.Values)
+        updater.SafeDispose();
+      _externalSystemUpdaters.Clear();
       _systems.Clear();
     }
 
@@ -131,5 +182,51 @@ namespace Debri.PlayerLoop
       }
     }
 #endif
+
+    private readonly struct ExternalSystems
+    {
+    }
+
+    private class ExternalSystemUpdater : IDisposable
+    {
+      private int _index = -1;
+      private bool _isValid;
+
+      public void Initialize(int value)
+      {
+        _index = value;
+        _isValid = true;
+      }
+
+      public void Update()
+      {
+        if (!_isValid)
+        {
+          Debug.LogError("External systems are not initialized or have already been finalized.");
+          return;
+        }
+
+        Update(ref _externalSystemsRoot.subSystemList[_index]);
+      }
+
+      private static void Update(ref UnityPlayerLoopSystem system)
+      {
+        UnityEngine.Profiling.Profiler.BeginSample(system.type.Name);
+        try
+        {
+          system.updateDelegate?.Invoke();
+          if (system.subSystemList is { Length: > 0 })
+            for (int i = 0; i < system.subSystemList.Length; i++)
+              Update(ref system.subSystemList[i]);
+        }
+        finally
+        {
+          UnityEngine.Profiling.Profiler.EndSample();
+        }
+      }
+
+      public void Dispose() =>
+        _isValid = false;
+    }
   }
 }
