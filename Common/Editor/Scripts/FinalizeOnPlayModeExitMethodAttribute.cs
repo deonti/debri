@@ -10,6 +10,7 @@ namespace Debri.Common.Editor
   /// <seealso cref="UnityEngine.RuntimeInitializeOnLoadMethodAttribute"/>
   [MeansImplicitUse]
   [AttributeUsage(AttributeTargets.Method)]
+  [Obsolete("Use OnExitingPlayModeAttribute instead")]
   public class FinalizeOnPlayModeExitMethodAttribute : Attribute
   {
     public readonly bool InvokeIfDomainReloadEnabled;

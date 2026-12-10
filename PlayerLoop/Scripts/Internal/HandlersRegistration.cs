@@ -6,7 +6,7 @@ using UnityEngine.Pool;
 
 namespace Debri.PlayerLoop.Internal
 {
-  internal class HandlersRegistration : IDisposable
+  internal partial class HandlersRegistration : IDisposable
   {
     private static readonly Dictionary<Type, List<PlayerLoopSystem>> _systemsMap = new();
     private readonly Disposables _subscriptions = new();
@@ -65,7 +65,7 @@ namespace Debri.PlayerLoop.Internal
     }
 
 #if UNITY_EDITOR
-    [Common.Editor.FinalizeOnPlayModeExitMethod]
+    [OnExitingPlayMode]
     private static void FinalizeOnPlayModeExit()
     {
       _systemsMap.Clear();

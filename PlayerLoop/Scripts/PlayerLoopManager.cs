@@ -8,7 +8,7 @@ using UnityPlayerLoop = UnityEngine.LowLevel.PlayerLoop;
 
 namespace Debri.PlayerLoop
 {
-  public static class PlayerLoopManager
+  public static partial class PlayerLoopManager
   {
     internal static IEnumerable<PlayerLoopSystem> Systems => _systems;
 
@@ -147,7 +147,7 @@ namespace Debri.PlayerLoop
     }
 
 #if UNITY_EDITOR
-    [Common.Editor.FinalizeOnPlayModeExitMethod]
+    [OnExitingPlayMode]
     private static void FinalizeOnPlayModeExit()
     {
       _isSubsystemListPrepared = false;

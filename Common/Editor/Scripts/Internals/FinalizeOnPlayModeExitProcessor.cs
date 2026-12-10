@@ -6,29 +6,19 @@ using UnityEngine;
 
 namespace Debri.Common.Editor.Internals
 {
-  internal static class FinalizeOnPlayModeExitProcessor
+  internal static partial class FinalizeOnPlayModeExitProcessor
   {
-    private static Finalizer[] _finalizers;
-
-    [InitializeOnLoadMethod]
-    private static void Initialize()
+    [OnExitingPlayMode]
+    private static void HandleExitingPlayMode()
     {
-      _finalizers = TypeCache.GetMethodsWithAttribute<FinalizeOnPlayModeExitMethodAttribute>()
+      Finalizer[] finalizers = TypeCache.GetMethodsWithAttribute<FinalizeOnPlayModeExitMethodAttribute>()
         .Select(method => new Finalizer(method)).ToArray();
-      if (_finalizers.Length == 0) return;
-
-      EditorApplication.playModeStateChanged += HandlePlayModeStateChanged;
-    }
-
-    private static void HandlePlayModeStateChanged(PlayModeStateChange state)
-    {
-      if (state is not PlayModeStateChange.ExitingPlayMode) return;
 
       bool isDomainReloadEnabled =
         !(EditorSettings.enterPlayModeOptionsEnabled
           && EditorSettings.enterPlayModeOptions.HasFlag(EnterPlayModeOptions.DisableDomainReload));
 
-      foreach (Finalizer finalizer in _finalizers)
+      foreach (Finalizer finalizer in finalizers)
         finalizer.Invoke(isDomainReloadEnabled);
     }
 
